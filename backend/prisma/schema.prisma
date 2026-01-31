@@ -1,0 +1,168 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum KycLevel {
+  NONE
+  BASIC
+  FULL
+}
+
+enum TransactionType {
+  PIX_TO_BTC
+  PIX_TO_USDT
+}
+
+enum TransactionStatus {
+  PENDING          // Aguardando pagamento PIX
+  PIX_RECEIVED     // PIX confirmado, aguardando envio crypto
+  PROCESSING       // Enviando crypto
+  COMPLETED        // Crypto enviada com sucesso
+  FAILED           // Falha no envio
+  EXPIRED          // PIX expirou sem pagamento
+  REFUNDED         // Estornado
+}
+
+enum PaymentStatus {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  REFUNDED
+}
+
+enum CryptoNetwork {
+  LIGHTNING   // Bitcoin Lightning Network
+  TRC20       // Tron
+  ERC20       // Ethereum
+  BEP20       // BNB Smart Chain
+  POLYGON     // Polygon
+}
+
+// Models
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  phone         String?
+  passwordHash  String
+
+  kycLevel      KycLevel  @default(NONE)
+  dailyLimit    Decimal   @default(1000) @db.Decimal(18, 2)
+  monthlyLimit  Decimal   @default(5000) @db.Decimal(18, 2)
+
+  isActive      Boolean   @default(true)
+
+  transactions  Transaction[]
+  auditLogs     AuditLog[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([email])
+}
+
+model Transaction {
+  id                  String            @id @default(uuid())
+
+  user                User              @relation(fields: [userId], references: [id])
+  userId              String
+
+  type                TransactionType
+  status              TransactionStatus @default(PENDING)
+
+  // Valores
+  amountBRL           Decimal           @db.Decimal(18, 2)
+  amountCrypto        Decimal           @db.Decimal(18, 8)
+  cryptoAsset         String            // BTC ou USDT
+
+  // Destino
+  destinationAddress  String
+  destinationNetwork  CryptoNetwork
+
+  // IDs externos
+  pixPaymentId        String?           // ID do pagamento no Asaas
+  cryptoTxId          String?           // Hash ou ID da transação crypto
+
+  // Cotação
+  quotedRate          Decimal           @db.Decimal(18, 8)  // Taxa travada
+  finalRate           Decimal?          @db.Decimal(18, 8)  // Taxa final usada
+
+  // Taxas
+  fee                 Decimal           @default(0) @db.Decimal(18, 2)
+  spreadPercent       Decimal           @default(2) @db.Decimal(5, 2)
+
+  // Timestamps
+  expiresAt           DateTime
+  completedAt         DateTime?
+
+  paymentIntent       PaymentIntent?
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([pixPaymentId])
+}
+
+model PaymentIntent {
+  id              String        @id @default(uuid())
+
+  transaction     Transaction   @relation(fields: [transactionId], references: [id])
+  transactionId   String        @unique
+
+  pixCode         String        // Copia e cola
+  qrCodeBase64    String?       @db.Text
+
+  amount          Decimal       @db.Decimal(18, 2)
+  status          PaymentStatus @default(PENDING)
+
+  asaasPaymentId  String        @unique
+
+  expiresAt       DateTime
+  confirmedAt     DateTime?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([asaasPaymentId])
+  @@index([status])
+}
+
+model Quote {
+  id          String    @id @default(uuid())
+
+  pair        String    // BTC_BRL, USDT_BRL
+  buyRate     Decimal   @db.Decimal(18, 8)
+  sellRate    Decimal   @db.Decimal(18, 8)
+  source      String    // Fonte da cotação
+
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  @@index([pair])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id        String    @id @default(uuid())
+
+  user      User?     @relation(fields: [userId], references: [id])
+  userId    String?
+
+  action    String
+  details   Json?
+  ip        String?
+  userAgent String?
+
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
